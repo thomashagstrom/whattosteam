@@ -37,6 +37,32 @@ function steamError(code: string, message: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
 }
 
+/**
+ * Fetches a Steam URL, turning any network failure into a `steam/unavailable` error whose
+ * message never carries the request address or key. Never let a raw fetch error (whose message
+ * or cause can include the failed address) escape.
+ */
+async function steamFetch(url: URL): Promise<Response> {
+  try {
+    return await fetch(url, { cache: 'no-store' });
+  } catch {
+    throw steamError('steam/unavailable', 'Steam could not be reached');
+  }
+}
+
+/**
+ * Parses a Steam response's JSON body, turning a malformed reply into the same
+ * `steam/unavailable` error instead of letting a raw parse error (and the response it came from)
+ * escape.
+ */
+async function steamJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    throw steamError('steam/unavailable', 'Steam could not be reached');
+  }
+}
+
 /** The SteamID64 for a vanity name (steamcommunity.com/id/<name>), or null when Steam has no such profile. */
 export async function resolveVanityUrl(name: string): Promise<string | null> {
   const key = process.env.STEAM_API_KEY;
@@ -46,10 +72,10 @@ export async function resolveVanityUrl(name: string): Promise<string | null> {
   url.searchParams.set('key', key);
   url.searchParams.set('vanityurl', name);
 
-  const response = await fetch(url, { cache: 'no-store' });
+  const response = await steamFetch(url);
   if (!response.ok) throw steamError('steam/unavailable', `Steam answered ${response.status}`);
 
-  const body = (await response.json()) as { response?: { success?: number; steamid?: string } };
+  const body = (await steamJson(response)) as { response?: { success?: number; steamid?: string } };
   if (body.response?.success === 1 && body.response.steamid) return body.response.steamid;
   return null;
 }
@@ -75,10 +101,10 @@ export async function fetchOwnedGames(steamId: string): Promise<OwnedGame[] | nu
   url.searchParams.set('include_appinfo', 'true');
   url.searchParams.set('format', 'json');
 
-  const response = await fetch(url, { cache: 'no-store' });
+  const response = await steamFetch(url);
   if (!response.ok) throw steamError('steam/unavailable', `Steam answered ${response.status}`);
 
-  const body = (await response.json()) as { response?: { games?: SteamGame[] } };
+  const body = (await steamJson(response)) as { response?: { games?: SteamGame[] } };
   const games = body.response?.games;
   if (!games) return 'game_count' in (body.response ?? {}) ? [] : null;
   return games
@@ -112,10 +138,10 @@ export async function fetchFriendsInGame(steamId: string): Promise<FriendInGame[
   listUrl.searchParams.set('steamid', steamId);
   listUrl.searchParams.set('relationship', 'friend');
 
-  const listResponse = await fetch(listUrl, { cache: 'no-store' });
+  const listResponse = await steamFetch(listUrl);
   if (listResponse.status === 401 || listResponse.status === 403) return null;
   if (!listResponse.ok) throw steamError('steam/unavailable', `Steam answered ${listResponse.status}`);
-  const listBody = (await listResponse.json()) as { friendslist?: { friends?: { steamid: string }[] } };
+  const listBody = (await steamJson(listResponse)) as { friendslist?: { friends?: { steamid: string }[] } };
   const ids = (listBody.friendslist?.friends ?? []).map((f) => f.steamid);
 
   const playing: FriendInGame[] = [];
@@ -123,9 +149,9 @@ export async function fetchFriendsInGame(steamId: string): Promise<FriendInGame[
     const url = new URL('https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/');
     url.searchParams.set('key', key);
     url.searchParams.set('steamids', ids.slice(i, i + SUMMARY_BATCH).join(','));
-    const response = await fetch(url, { cache: 'no-store' });
+    const response = await steamFetch(url);
     if (!response.ok) throw steamError('steam/unavailable', `Steam answered ${response.status}`);
-    const body = (await response.json()) as {
+    const body = (await steamJson(response)) as {
       response?: {
         players?: { steamid: string; personaname?: string; gameid?: string; gameextrainfo?: string }[];
       };
