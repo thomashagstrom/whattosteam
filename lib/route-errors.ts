@@ -48,10 +48,18 @@ export function routeErrorCode(error: unknown): string | undefined {
   return typeof code === 'number' ? String(code) : undefined;
 }
 
+/**
+ * Strips any `key=...` query parameter and its value from a message, so a raw fetch error that
+ * happens to carry the failed request address (Steam's included) never puts the key in the log.
+ */
+function redactKey(message: string): string {
+  return message.replace(/([?&]key=)[^&\s]+/gi, '$1REDACTED');
+}
+
 /** Logs the real error with where it happened. Never log what the person sent. */
 function logRouteError(where: string, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(`[${where}]`, routeErrorCode(error) ?? 'no-code', message);
+  console.error(`[${where}]`, routeErrorCode(error) ?? 'no-code', redactKey(message));
 }
 
 /**

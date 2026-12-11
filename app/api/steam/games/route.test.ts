@@ -108,4 +108,49 @@ describe('steam games route', () => {
     expect(body.message).toContain('STEAM_API_KEY');
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('never leaks the key or a key-bearing address when the Steam request fails over the network', async () => {
+    const errorSpy = vi.spyOn(console, 'error');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: URL) => {
+        throw new Error(`fetch failed for ${url.toString()}`);
+      }),
+    );
+    const response = await call(ID);
+    const body = await response.json();
+    expect(response.status).toBe(503);
+    const loggedText = errorSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    const captured = `${JSON.stringify(body)}\n${loggedText}`;
+    expect(captured).not.toContain('fake-test-key');
+    expect(captured.toLowerCase()).not.toContain('key=');
+  });
+
+  it('never leaks the key or a key-bearing address when Steam replies with malformed JSON', async () => {
+    const errorSpy = vi.spyOn(console, 'error');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('not json', { status: 200 })),
+    );
+    const response = await call(ID);
+    const body = await response.json();
+    expect(response.status).toBe(503);
+    const loggedText = errorSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    const captured = `${JSON.stringify(body)}\n${loggedText}`;
+    expect(captured).not.toContain('fake-test-key');
+    expect(captured.toLowerCase()).not.toContain('key=');
+  });
+
+  it('rewrites a Steam failure to a plain description with no upstream address', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('network error');
+      }),
+    );
+    const response = await call(ID);
+    const body = await response.json();
+    expect(body.message).toBe('Couldn\'t reach Steam. Please try again in a moment.');
+    expect(body.message).not.toMatch(/https?:\/\//);
+  });
 });
